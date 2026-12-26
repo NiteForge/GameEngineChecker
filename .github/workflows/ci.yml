@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  validate-and-pack:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Validate PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "GameEngineChecker.psm1").Path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          Write-Host "PowerShell syntax OK ($($tokens.Count) tokens)."
+
+      - name: Pack .pext
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path "extension.yaml" -Pattern '^Version:\s*(.+)$').Matches[0].Groups[1].Value.Trim() -replace '\.', '_'
+          New-Item -ItemType Directory -Path "dist" -Force | Out-Null
+          Compress-Archive -Path "extension.yaml", "GameEngineChecker.psm1", "icon.jpg", "Localization" -DestinationPath "dist/Game_Engine_Checker_${ver}.zip" -Force
+          Move-Item "dist/Game_Engine_Checker_${ver}.zip" "dist/Game_Engine_Checker_${ver}.pext" -Force
+
+      - name: Upload .pext artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: GameEngineChecker-Reforged-pext
+          path: dist/*.pext
