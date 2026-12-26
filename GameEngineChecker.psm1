@@ -122,7 +122,7 @@ function Invoke-EngineCheckBatch
     $cancelled = $false
 
     $progressOptions = New-Object Playnite.SDK.GlobalProgressOptions("$extensionName - Batch checking $($targets.Count) PC games...", $true)
-    $progressOptions.IsIndeterminate = false
+    $progressOptions.IsIndeterminate = $false
 
     $PlayniteApi.Dialogs.ActivateGlobalProgress([System.Action[Playnite.SDK.GlobalProgressActionArgs]]{
         param($progress)
