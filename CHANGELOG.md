@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Reforged Edition (`v2.14.0`)**: Adopted and modernized under **NiteForge** (`Game Engine Checker Reforged`).
+- **Reforged Edition (`v3.1.0`)**: Adopted and modernized under **NiteForge** (`Game Engine Checker Reforged`). Bumped version to `3.1.0` so Playnite's addon updater never overwrites Reforged with upstream `3.0.0`.
 - **Context Menu Support**: Added `GetGameMenuItems` so you can check engines directly from the game right-click menu as well as the main menu.
 - **Background Progress & Cancel**: Runs inside Playnite's `ActivateGlobalProgress` dialog with per-game progress, cancel button, and `BufferedUpdate()` database batching.
 - **Multi-Engine Tagging**: Adds all engines listed on PCGamingWiki for a game instead of only the first entry.

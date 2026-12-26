@@ -79,7 +79,7 @@ function Add-EngineTag
     $errorCount = 0
     $cancelled = $false
 
-    $progressOptions = New-Object Playnite.SDK.GlobalProgressOptions("$extensionName — Checking game engines...", $true)
+    $progressOptions = New-Object Playnite.SDK.GlobalProgressOptions("$extensionName - Checking game engines...", $true)
     $progressOptions.IsIndeterminate = $false
 
     $PlayniteApi.Dialogs.ActivateGlobalProgress([System.Action[Playnite.SDK.GlobalProgressActionArgs]]{
@@ -90,7 +90,7 @@ function Add-EngineTag
 
         $webClient = New-Object System.Net.WebClient
         $webClient.Encoding = [System.Text.Encoding]::UTF8
-        $webClient.Headers.Add("User-Agent", "GameEngineCheckerReforged/2.14 (Playnite; +https://github.com/NiteForge/GameEngineChecker)")
+        $webClient.Headers.Add("User-Agent", "GameEngineCheckerReforged/3.1 (Playnite; +https://github.com/NiteForge/GameEngineChecker)")
 
         $buffered = $PlayniteApi.Database.BufferedUpdate()
         try
