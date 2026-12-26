@@ -16,7 +16,7 @@
 
 ## ✨ Features
 
-- **Zero Dead API Dependencies**: Fixes the broken `ISteamApps/GetAppList/v2` 404 error by querying PCGamingWiki directly via `Steam_AppID` (including Steam links on non-Steam games), `GOGcom_ID`, or escaped game title (`_pageName`).
+- **Check All Games at Once (50-Game Batching)**: Run **"Check All Games in Library (Batch)"** from the main menu to scan your entire PC library in 50-title batches via PCGamingWiki's public MediaWiki API (no restricted `cargoquery` or dead Steam AppList dependency).
 - **Non-Blocking Progress & Cancel**: Uses Playnite's `ActivateGlobalProgress` and `BufferedUpdate()` so Playnite never freezes during large scans.
 - **Game Context Menu + Main Menu**: Run directly from a game's right-click menu or the Extensions menu.
 - **Multi-Engine Tagging**: Adds clean `[Engine] <Name>` tags for all engines reported by PCGamingWiki.

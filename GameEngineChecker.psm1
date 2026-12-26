@@ -1,51 +1,36 @@
-﻿# Game Engine Checker Reforged
-# Playnite Script Extension to detect and tag game engines via PCGamingWiki.
-# Maintained by gOOvER (NiteForge) — originally created by darklinkpower (MIT License).
+# Game Engine Checker Reforged
+# Playnite Script Extension to detect and tag PC game engines via PCGamingWiki MediaWiki 50-title batch API.
+# Maintained by gOOvER (NiteForge) - originally created by darklinkpower (MIT License).
 
 function GetMainMenuItems
 {
     param($getMainMenuItemsArgs)
 
-    $menuItem = New-Object Playnite.SDK.Plugins.ScriptMainMenuItem
-    $menuItem.Description = [Playnite.SDK.ResourceProvider]::GetString("LOCGame_Engine_Checker_MenuItemAddTagSelectedGamesDescription")
-    $menuItem.FunctionName = "Add-EngineTag"
-    $menuItem.MenuSection = "@Game Engine Checker Reforged"
-    return $menuItem
+    $itemAll = New-Object Playnite.SDK.Plugins.ScriptMainMenuItem
+    $itemAll.Description = "Check All Games in Library (Batch)"
+    $itemAll.FunctionName = "Add-EngineTagAll"
+    $itemAll.MenuSection = "@Game Engine Checker Reforged"
+
+    $itemSel = New-Object Playnite.SDK.Plugins.ScriptMainMenuItem
+    $itemSel.Description = [Playnite.SDK.ResourceProvider]::GetString("LOCGame_Engine_Checker_MenuItemAddTagSelectedGamesDescription")
+    if ([string]::IsNullOrWhiteSpace($itemSel.Description)) { $itemSel.Description = "Check Selected Games" }
+    $itemSel.FunctionName = "Add-EngineTagSelected"
+    $itemSel.MenuSection = "@Game Engine Checker Reforged"
+
+    return @($itemAll, $itemSel)
 }
 
 function GetGameMenuItems
 {
     param($getGameMenuItemsArgs)
 
-    $menuItem = New-Object Playnite.SDK.Plugins.ScriptGameMenuItem
-    $menuItem.Description = [Playnite.SDK.ResourceProvider]::GetString("LOCGame_Engine_Checker_MenuItemAddTagSelectedGamesDescription")
-    $menuItem.FunctionName = "Add-EngineTag"
-    $menuItem.MenuSection = "Game Engine Checker Reforged"
-    return $menuItem
-}
+    $itemSel = New-Object Playnite.SDK.Plugins.ScriptGameMenuItem
+    $itemSel.Description = [Playnite.SDK.ResourceProvider]::GetString("LOCGame_Engine_Checker_MenuItemAddTagSelectedGamesDescription")
+    if ([string]::IsNullOrWhiteSpace($itemSel.Description)) { $itemSel.Description = "Check Selected Games" }
+    $itemSel.FunctionName = "Add-EngineTagSelected"
+    $itemSel.MenuSection = "Game Engine Checker Reforged"
 
-function Get-SteamAppIdFromGame
-{
-    param([object]$Game)
-
-    $lib = [Playnite.SDK.BuiltinExtensions]::GetExtensionFromId($Game.PluginId)
-    if ($lib -eq 'SteamLibrary' -and $Game.GameId -match '^\d+$')
-    {
-        return $Game.GameId
-    }
-
-    if ($null -ne $Game.Links)
-    {
-        foreach ($link in $Game.Links)
-        {
-            if ($link.Url -and $link.Url -match 'store\.steampowered\.com/app/(\d+)')
-            {
-                return $Matches[1]
-            }
-        }
-    }
-
-    return $null
+    return $itemSel
 }
 
 function Test-IsPcGame
@@ -61,41 +46,102 @@ function Test-IsPcGame
     return $false
 }
 
-function Add-EngineTag
+function Add-EngineTagAll
 {
     param($scriptActionArgs)
+    Invoke-EngineCheckBatch -Games @($PlayniteApi.Database.Games)
+}
+
+function Add-EngineTagSelected
+{
+    param($scriptActionArgs)
+    Invoke-EngineCheckBatch -Games @($PlayniteApi.MainView.SelectedGames)
+}
+
+function Invoke-EngineCheckBatch
+{
+    param([object[]]$Games)
 
     $extensionName = "Game Engine Checker Reforged"
-    $selectedGames = @($PlayniteApi.MainView.SelectedGames)
-    if ($selectedGames.Count -eq 0)
+    if (-not $Games -or $Games.Count -eq 0)
     {
-        $PlayniteApi.Dialogs.ShowMessage("No games selected.", $extensionName)
+        $PlayniteApi.Dialogs.ShowMessage("No games found to check.", $extensionName)
+        return
+    }
+
+    # Pre-filter to PC games that do not yet have an [Engine] tag
+    $targets = New-Object 'System.Collections.Generic.List[object]'
+    $skippedNonPc = 0
+    $skippedAlreadyTagged = 0
+
+    foreach ($game in $Games)
+    {
+        if (-not (Test-IsPcGame -Game $game))
+        {
+            $skippedNonPc++
+            continue
+        }
+
+        $hasEngineTag = $false
+        if ($null -ne $game.Tags)
+        {
+            foreach ($tag in $game.Tags)
+            {
+                if ($tag.Name -and $tag.Name.StartsWith("[Engine]", [System.StringComparison]::OrdinalIgnoreCase))
+                {
+                    $hasEngineTag = $true
+                    break
+                }
+            }
+        }
+
+        if ($hasEngineTag)
+        {
+            $skippedAlreadyTagged++
+            continue
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($game.Name))
+        {
+            $targets.Add($game)
+        }
+    }
+
+    if ($targets.Count -eq 0)
+    {
+        $PlayniteApi.Dialogs.ShowMessage(
+            "No untagged PC games to check.`nSkipped (already tagged): $skippedAlreadyTagged`nSkipped (non-PC): $skippedNonPc",
+            $extensionName
+        )
         return
     }
 
     $counterAdded = 0
-    $skippedAlreadyTagged = 0
     $notFoundCount = 0
     $errorCount = 0
     $cancelled = $false
 
-    $progressOptions = New-Object Playnite.SDK.GlobalProgressOptions("$extensionName - Checking game engines...", $true)
-    $progressOptions.IsIndeterminate = $false
+    $progressOptions = New-Object Playnite.SDK.GlobalProgressOptions("$extensionName - Batch checking $($targets.Count) PC games...", $true)
+    $progressOptions.IsIndeterminate = false
 
     $PlayniteApi.Dialogs.ActivateGlobalProgress([System.Action[Playnite.SDK.GlobalProgressActionArgs]]{
         param($progress)
 
-        $progress.ProgressMaxValue = $selectedGames.Count
+        $batchSize = 50
+        $totalBatches = [math]::Ceiling($targets.Count / [double]$batchSize)
+        $progress.ProgressMaxValue = $targets.Count
         $progress.CurrentProgressValue = 0
 
         $webClient = New-Object System.Net.WebClient
         $webClient.Encoding = [System.Text.Encoding]::UTF8
-        $webClient.Headers.Add("User-Agent", "GameEngineCheckerReforged/3.1 (Playnite; +https://github.com/NiteForge/GameEngineChecker)")
+        $webClient.Headers.Add("User-Agent", "GameEngineCheckerReforged/3.2 (Playnite; +https://github.com/NiteForge/GameEngineChecker)")
+
+        $engineRegex = [regex]'\{\{\s*Infobox game/row/engine\s*\|\s*([^|}\r\n]+)'
 
         $buffered = $PlayniteApi.Database.BufferedUpdate()
         try
         {
-            foreach ($game in $selectedGames)
+            for ($offset = 0; $offset -lt $targets.Count; $offset += $batchSize)
             {
                 if ($progress.CancelToken.IsCancellationRequested)
                 {
@@ -103,109 +149,124 @@ function Add-EngineTag
                     break
                 }
 
-                $progress.CurrentProgressValue++
-                $progress.Text = "$extensionName ($($progress.CurrentProgressValue)/$($selectedGames.Count)): $($game.Name)"
+                $batchNum = [int]($offset / $batchSize) + 1
+                $end = [math]::Min($offset + $batchSize, $targets.Count)
+                $chunk = New-Object 'System.Collections.Generic.List[object]'
+                $titleList = New-Object 'System.Collections.Generic.List[string]'
 
-                if (-not (Test-IsPcGame -Game $game))
+                for ($i = $offset; $i -lt $end; $i++)
                 {
-                    continue
+                    $g = $targets[$i]
+                    $chunk.Add($g)
+                    # MediaWiki titles cannot contain '|' or '#'
+                    $cleanTitle = ($g.Name.Trim() -replace '[|#]', ' ').Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($cleanTitle))
+                    {
+                        $titleList.Add($cleanTitle)
+                    }
                 }
 
-                # Skip if game already has an [Engine] tag
-                $hasEngineTag = $false
-                if ($null -ne $game.Tags)
+                $progress.Text = "$extensionName - Batch $batchNum/$totalBatches ($($progress.CurrentProgressValue)/$($targets.Count))..."
+
+                if ($titleList.Count -gt 0)
                 {
-                    foreach ($tag in $game.Tags)
+                    $titlesParam = [System.Uri]::EscapeDataString(($titleList -join "|"))
+                    $uri = "https://www.pcgamingwiki.com/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&redirects=1&titles=$titlesParam&format=json"
+
+                    $resp = $null
+                    try
                     {
-                        if ($tag.Name -and $tag.Name.StartsWith("[Engine]", [System.StringComparison]::OrdinalIgnoreCase))
+                        $json = $webClient.DownloadString($uri)
+                        $resp = $json | ConvertFrom-Json
+                    }
+                    catch
+                    {
+                        $errorCount += $chunk.Count
+                        $__logger.Warn("$extensionName - PCGamingWiki batch $batchNum failed: $($_.Exception.Message)")
+                        $progress.CurrentProgressValue = $end
+                        continue
+                    }
+
+                    # Build title normalization + redirect resolution maps
+                    $normMap = @{}
+                    if ($resp -and $resp.query -and $resp.query.normalized)
+                    {
+                        foreach ($n in $resp.query.normalized) { $normMap[$n.from] = $n.to }
+                    }
+                    $redirMap = @{}
+                    if ($resp -and $resp.query -and $resp.query.redirects)
+                    {
+                        foreach ($r in $resp.query.redirects) { $redirMap[$r.from] = $r.to }
+                    }
+
+                    # Extract engines per resolved page title
+                    $pageEngines = @{}
+                    if ($resp -and $resp.query -and $resp.query.pages)
+                    {
+                        foreach ($prop in $resp.query.pages.PSObject.Properties)
                         {
-                            $hasEngineTag = $true
-                            break
+                            $page = $prop.Value
+                            if (-not $page -or $null -ne $page.missing -or -not $page.revisions) { continue }
+                            $wikitext = $page.revisions[0].slots.main.'*'
+                            if ([string]::IsNullOrWhiteSpace($wikitext)) { continue }
+
+                            $found = New-Object 'System.Collections.Generic.List[string]'
+                            $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+                            foreach ($m in $engineRegex.Matches($wikitext))
+                            {
+                                $eng = ($m.Groups[1].Value.Trim() -replace '^Engine:\s*', '').Trim()
+                                if (-not [string]::IsNullOrWhiteSpace($eng) -and $seen.Add($eng))
+                                {
+                                    $found.Add($eng)
+                                }
+                            }
+                            if ($found.Count -gt 0)
+                            {
+                                $pageEngines[$page.title] = $found
+                            }
+                        }
+                    }
+
+                    # Apply discovered engine tags to each game in the chunk
+                    foreach ($g in $chunk)
+                    {
+                        $lookup = ($g.Name.Trim() -replace '[|#]', ' ').Trim()
+                        if ($normMap.ContainsKey($lookup)) { $lookup = $normMap[$lookup] }
+                        if ($redirMap.ContainsKey($lookup)) { $lookup = $redirMap[$lookup] }
+
+                        if ($pageEngines.ContainsKey($lookup))
+                        {
+                            $addedForGame = $false
+                            foreach ($eng in $pageEngines[$lookup])
+                            {
+                                $tagObj = $PlayniteApi.Database.Tags.Add("[Engine] $eng")
+                                if ($null -eq $g.TagIds)
+                                {
+                                    $g.TagIds = New-Object 'System.Collections.Generic.List[Guid]'
+                                }
+                                if (-not $g.TagIds.Contains($tagObj.Id))
+                                {
+                                    $g.TagIds.Add($tagObj.Id)
+                                    $addedForGame = $true
+                                }
+                            }
+                            if ($addedForGame)
+                            {
+                                $PlayniteApi.Database.Games.Update($g)
+                                $counterAdded++
+                            }
+                        }
+                        else
+                        {
+                            $notFoundCount++
                         }
                     }
                 }
-                if ($hasEngineTag)
-                {
-                    $skippedAlreadyTagged++
-                    continue
-                }
 
-                # Build PCGamingWiki Cargo API query (no dead Valve GetAppList/v2 dependency!)
-                $steamId = Get-SteamAppIdFromGame -Game $game
-                $lib = [Playnite.SDK.BuiltinExtensions]::GetExtensionFromId($game.PluginId)
-                $whereClause = $null
-
-                if ($steamId)
+                $progress.CurrentProgressValue = $end
+                if ($end -lt $targets.Count)
                 {
-                    $whereClause = "Steam_AppID HOLDS `"$steamId`""
-                }
-                elseif ($lib -eq 'GogLibrary' -and $game.GameId -match '^\d+$')
-                {
-                    $whereClause = "GOGcom_ID HOLDS `"$($game.GameId)`""
-                }
-                elseif (-not [string]::IsNullOrWhiteSpace($game.Name))
-                {
-                    $escapedTitle = $game.Name.Replace('"', '\"')
-                    $whereClause = "_pageName=`"$escapedTitle`""
-                }
-                else
-                {
-                    $notFoundCount++
-                    continue
-                }
-
-                $uri = "https://www.pcgamingwiki.com/w/api.php?action=cargoquery&tables=Infobox_game&fields=Engines%2C_pageName%3Dtitle&where=" + [System.Uri]::EscapeDataString($whereClause) + "&format=json"
-
-                $gameInfo = $null
-                try
-                {
-                    $json = $webClient.DownloadString($uri)
-                    $gameInfo = $json | ConvertFrom-Json
-                }
-                catch
-                {
-                    $errorCount++
-                    $__logger.Warn("$extensionName - PCGamingWiki lookup failed for '$($game.Name)': $($_.Exception.Message)")
-                    continue
-                }
-
-                if (-not $gameInfo -or -not $gameInfo.cargoquery -or $gameInfo.cargoquery.Count -eq 0)
-                {
-                    $notFoundCount++
-                    continue
-                }
-
-                $rawEngines = $gameInfo.cargoquery[0].title.Engines
-                if ([string]::IsNullOrWhiteSpace($rawEngines))
-                {
-                    $notFoundCount++
-                    continue
-                }
-
-                $engineParts = $rawEngines.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-                $addedForGame = $false
-                foreach ($rawEng in $engineParts)
-                {
-                    $cleanEng = $rawEng -replace '^Engine:\s*', ''
-                    if ([string]::IsNullOrWhiteSpace($cleanEng)) { continue }
-
-                    $tagName = "[Engine] $cleanEng"
-                    $tagObj = $PlayniteApi.Database.Tags.Add($tagName)
-                    if ($null -eq $game.TagIds)
-                    {
-                        $game.TagIds = New-Object 'System.Collections.Generic.List[Guid]'
-                    }
-                    if (-not $game.TagIds.Contains($tagObj.Id))
-                    {
-                        $game.TagIds.Add($tagObj.Id)
-                        $addedForGame = $true
-                    }
-                }
-
-                if ($addedForGame)
-                {
-                    $PlayniteApi.Database.Games.Update($game)
-                    $counterAdded++
+                    Start-Sleep -Milliseconds 150
                 }
             }
         }
@@ -216,8 +277,9 @@ function Add-EngineTag
         }
     }, $progressOptions) | Out-Null
 
-    $msgTemplate = [Playnite.SDK.ResourceProvider]::GetString("LOCGame_Engine_Checker_ResultsMessage")
-    $baseMsg = if ($msgTemplate) { $msgTemplate -f $counterAdded } else { "Engine tags added to $counterAdded game(s)." }
     $status = if ($cancelled) { "Cancelled by user.`n`n" } else { "" }
-    $PlayniteApi.Dialogs.ShowMessage("$status$baseMsg`nSkipped (already tagged): $skippedAlreadyTagged`nNot found on PCGamingWiki: $notFoundCount`nErrors: $errorCount", $extensionName)
+    $PlayniteApi.Dialogs.ShowMessage(
+        "${status}Engine tags added to $counterAdded game(s).`nSkipped (already tagged): $skippedAlreadyTagged`nSkipped (non-PC): $skippedNonPc`nNot found on PCGamingWiki: $notFoundCount`nBatch errors: $errorCount",
+        $extensionName
+    )
 }
