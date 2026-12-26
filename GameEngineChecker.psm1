@@ -82,7 +82,7 @@ function Add-EngineTag
     $progressOptions = New-Object Playnite.SDK.GlobalProgressOptions("$extensionName — Checking game engines...", $true)
     $progressOptions.IsIndeterminate = $false
 
-    $PlayniteApi.Dialogs.ActivateGlobalProgress({
+    $PlayniteApi.Dialogs.ActivateGlobalProgress([System.Action[Playnite.SDK.GlobalProgressActionArgs]]{
         param($progress)
 
         $progress.ProgressMaxValue = $selectedGames.Count
